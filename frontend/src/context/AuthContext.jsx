@@ -35,7 +35,7 @@ export function AuthProvider({ children }) {
     setLoading(false);
     return data.user;
   }
-  function logout() { localStorage.removeItem('accessToken'); localStorage.removeItem('refreshToken'); localStorage.removeItem('user'); setUser(null); }
+  function logout() { localStorage.removeItem('accessToken'); localStorage.removeItem('refreshToken'); localStorage.removeItem('user'); setUser(null); setLoading(false); }
   return <AuthContext.Provider value={{ user, login, register, logout, loading }}>{children}</AuthContext.Provider>;
 }
 export const useAuth = () => useContext(AuthContext);

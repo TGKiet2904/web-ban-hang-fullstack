@@ -13,7 +13,14 @@ router.get('/', async (req, res) => {
   const filter = { active: true };
   if (req.query.category) filter.category = req.query.category;
   if (req.query.brand) filter.brand = req.query.brand;
-  if (req.query.search) filter.name = { $regex: req.query.search, $options: 'i' };
+  if (req.query.search) filter.name = { $regex: String(req.query.search).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 100), $options: 'i' };
+  if (req.query.onSale === 'true') filter.$expr = { $gt: ['$compareAtPrice', '$price'] };
+  if (req.query.newest === 'true') {
+    const since = new Date();
+    since.setDate(since.getDate() - 30);
+    filter.createdAt = { $gte: since };
+  }
+  if (req.query.available === 'true') filter.stock = { $gt: 0 };
   if (req.query.minPrice || req.query.maxPrice) filter.price = {};
   if (req.query.minPrice) filter.price.$gte = Number(req.query.minPrice);
   if (req.query.maxPrice) filter.price.$lte = Number(req.query.maxPrice);
@@ -22,27 +29,37 @@ router.get('/', async (req, res) => {
   res.json({ items: products, page, pages: Math.ceil(total / limit), total });
 });
 router.get('/categories', async (req, res) => res.json(await Category.find({ active: true }).sort({ order: 1, name: 1 })));
+router.get('/filters', async (req, res) => {
+  const [brands, range] = await Promise.all([
+    Product.distinct('brand', { active: true, brand: { $ne: '' } }),
+    Product.aggregate([{ $match: { active: true } }, { $group: { _id: null, min: { $min: '$price' }, max: { $max: '$price' } } }])
+  ]);
+  res.json({ brands: brands.sort(), price: { min: range[0]?.min || 0, max: range[0]?.max || 5000000 } });
+});
 router.get('/:slug', async (req, res) => {
   const product = await Product.findOne({ slug: req.query.slug ? req.query.slug : req.params.slug, active: true }).populate('category','name slug');
   if (!product) return res.status(404).json({ message: 'Product not found' });
   const reviews = await Review.find({ product: product._id, status: 'approved' }).populate('user','name');
   res.json({ ...product.toObject(), reviews });
 });
-router.post('/', requireAuth, requireRole('admin','super_admin','manager'), async (req, res) => {
+router.post('/', requireAuth, requireRole('admin'), async (req, res) => {
   const data = z.object({
     name: z.string().min(2), slug: z.string().min(2), description: z.string().optional(),
     brand: z.string().optional(), category: z.string().optional(), images: z.array(z.string()).optional(),
-    price: z.number().nonnegative(), compareAtPrice: z.number().nonnegative().optional(),
-    stock: z.number().int().nonnegative().default(0), featured: z.boolean().optional()
+    price: z.number().nonnegative(), costPrice: z.number().nonnegative().optional(), compareAtPrice: z.number().nonnegative().optional(),
+    stock: z.number().int().nonnegative().default(0), variants: z.array(z.object({
+      sku: z.string().optional(), color: z.string().optional(), size: z.string().optional(),
+      price: z.number().nonnegative().optional(), stock: z.number().int().nonnegative().default(0)
+    })).optional(), featured: z.boolean().optional()
   }).parse(req.body);
   res.status(201).json(await Product.create(data));
 });
-router.patch('/:id', requireAuth, requireRole('admin','super_admin','manager'), async (req, res) => {
+router.patch('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
   if (!product) return res.status(404).json({ message: 'Product not found' });
   res.json(product);
 });
-router.delete('/:id', requireAuth, requireRole('admin','super_admin'), async (req, res) => {
+router.delete('/:id', requireAuth, requireRole('admin'), async (req, res) => {
   const product = await Product.findByIdAndDelete(req.params.id);
   if (!product) return res.status(404).json({ message: 'Product not found' });
   res.json({ success: true });

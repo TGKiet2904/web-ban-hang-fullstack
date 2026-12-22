@@ -6,7 +6,7 @@ const orderSchema = new mongoose.Schema({
   items: [{
     product: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
     name: String, image: String, variantName: String,
-    price: { type: Number, required: true }, quantity: { type: Number, required: true }
+    price: { type: Number, required: true }, costPrice: { type: Number, min: 0 }, quantity: { type: Number, required: true }
   }],
   shippingAddress: {
     fullName: String, phone: String, line1: String, ward: String, district: String, city: String

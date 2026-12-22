@@ -7,11 +7,13 @@ import Coupon from './models/Coupon.js';
 import Order from './models/Order.js';
 import Feedback from './models/Feedback.js';
 import Cart from './models/Cart.js';
+import ReturnRequest from './models/ReturnRequest.js';
+import InventoryLog from './models/InventoryLog.js';
 
 await connectDB(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/web_ban_hang');
-await Promise.all([User.deleteMany({}), Category.deleteMany({}), Product.deleteMany({}), Coupon.deleteMany({}), Order.deleteMany({}), Feedback.deleteMany({}), Cart.deleteMany({})]);
+await Promise.all([User.deleteMany({}), Category.deleteMany({}), Product.deleteMany({}), Coupon.deleteMany({}), Order.deleteMany({}), Feedback.deleteMany({}), Cart.deleteMany({}), ReturnRequest.deleteMany({}), InventoryLog.deleteMany({})]);
 
-await User.create({ name: 'Nova Administrator', email: 'admin@novashop.vn', password: 'Admin@123', role: 'admin' });
+const admin = await User.create({ name: 'Nova Administrator', email: 'admin@novashop.vn', password: 'Admin@123', role: 'admin' });
 const users = await Promise.all([
   User.create({ name: 'Nguyễn Văn An', email: 'customer@novashop.vn', password: 'Customer@123', role: 'customer' }),
   User.create({ name: 'Trần Minh Anh', email: 'minhanh@novashop.vn', password: 'Customer@123', role: 'customer' }),
@@ -43,9 +45,13 @@ const products = await Product.insertMany(names.map((name, i) => ({
   brand: brands[i], category: categories[i % categories.length]._id, description: `${name} được thiết kế hiện đại, chất liệu cao cấp và phù hợp cho nhiều hoàn cảnh.`,
   shortDescription: 'Thiết kế hiện đại, chất lượng cao',
   images: [images[i]], price: [349000,1299000,1890000,2490000,520000,890000,1150000,760000][i],
+  costPrice: [210000,780000,1120000,1550000,310000,530000,690000,450000][i],
   compareAtPrice: i % 3 === 0 ? [449000,1599000,2290000,2990000,620000,1090000,1390000,960000][i] : undefined,
   stock: 20 + i * 4, rating: 4 + (i % 2) * 0.5, reviewCount: 12 + i * 7, sold: 30 + i * 18, featured: i < 6,
   tags: ['premium','new']
+})));
+await InventoryLog.insertMany(products.map(product => ({
+  product: product._id, actor: admin._id, change: product.stock, before: 0, after: product.stock, reason: 'Seed initial inventory'
 })));
 await Coupon.create({ code: 'WELCOME10', type: 'percent', value: 10, minimumOrder: 500000, usageLimit: 1000, expiresAt: new Date('2027-12-31') });
 
@@ -58,10 +64,10 @@ const sampleOrders = [
   { day: 40, user: users[3], productIndexes: [6, 7], quantities: [1, 1], status: 'delivered', paymentStatus: 'paid' },
   { day: 0, user: users[1], productIndexes: [0], quantities: [1], status: 'pending', paymentStatus: 'pending' }
 ];
-await Order.insertMany(sampleOrders.map((sample, index) => {
+const seededOrders = await Order.insertMany(sampleOrders.map((sample, index) => {
   const items = sample.productIndexes.map((productIndex, itemIndex) => {
     const product = products[productIndex];
-    return { product: product._id, name: product.name, image: product.images[0], price: product.price, quantity: sample.quantities[itemIndex] };
+    return { product: product._id, name: product.name, image: product.images[0], price: product.price, costPrice: product.costPrice, quantity: sample.quantities[itemIndex] };
   });
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const shippingFee = subtotal >= 500000 ? 0 : 30000;
@@ -74,6 +80,13 @@ await Order.insertMany(sampleOrders.map((sample, index) => {
     createdAt, updatedAt: createdAt
   };
 }));
+await ReturnRequest.create({
+  order: seededOrders[1]._id,
+  user: seededOrders[1].user,
+  type: 'return',
+  reason: 'Sản phẩm bị lỗi đường may, xin hỗ trợ đổi hoặc trả hàng.',
+  status: 'requested'
+});
 await Feedback.insertMany([
   { name: users[0].name, email: users[0].email, subject: 'Hỏi về thời gian giao hàng', message: 'Shop cho mình hỏi đơn hàng giao tới Quận 1 mất khoảng bao lâu ạ?', status: 'new', createdAt: new Date(Date.now() - 2 * 86400000) },
   { name: users[1].name, email: users[1].email, subject: 'Đổi kích cỡ sản phẩm', message: 'Mình muốn đổi size áo vừa nhận, vui lòng hướng dẫn giúp mình nhé.', status: 'in_progress', adminNote: 'Đã liên hệ khách hàng qua email.', createdAt: new Date(Date.now() - 4 * 86400000) },

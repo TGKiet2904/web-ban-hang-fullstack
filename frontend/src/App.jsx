@@ -1,16 +1,19 @@
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom';
-import { useEffect, useState } from 'react';
+import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Heart, Menu, Search, ShoppingBag, User, X, ChevronRight, Star, Package } from 'lucide-react';
 import { api } from './services/api';
 import { useAuth } from './context/AuthContext';
 import { useCart } from './context/CartContext';
-import { AdminApp } from './pages/AdminApp';
+import { useFavorites } from './context/FavoriteContext';
+import { useToast } from './context/ToastContext';
+
+const AdminApp = lazy(() => import('./pages/AdminApp').then(module => ({ default: module.AdminApp })));
 
 function Layout({ children }) {
   const [open, setOpen] = useState(false);
   const { user, logout } = useAuth();
   const { items } = useCart();
-  const navigate = useNavigate();
+  const { favorites } = useFavorites();
   const count = items.reduce((sum, item) => sum + item.quantity, 0);
   return <>
     <header className="header">
@@ -25,6 +28,7 @@ function Layout({ children }) {
         </nav>
         <div className="nav-actions">
           <Link className="icon-button" to="/shop" aria-label="Tìm kiếm"><Search /></Link>
+          <Link className="icon-button wishlist-nav" to="/wishlist" aria-label="Danh sách yêu thích"><Heart/>{favorites.length > 0 && <span>{favorites.length}</span>}</Link>
           {user ? <Link className="icon-button" to="/account" aria-label="Tài khoản"><User /></Link> : <Link className="icon-button" to="/login" aria-label="Đăng nhập"><User /></Link>}
           <Link className="icon-button cart-button" to="/cart" aria-label="Giỏ hàng"><ShoppingBag />{count > 0 && <span>{count}</span>}</Link>
         </div>
@@ -43,29 +47,76 @@ function Layout({ children }) {
   </>;
 }
 
-function formatPrice(value) { return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value); }
+function formatPrice(value) {
+  const amount = Number(value);
+  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(Number.isFinite(amount) ? amount : 0);
+}
+
+function normalizeProductResponse(payload) {
+  const response = payload && typeof payload === 'object' ? payload : {};
+  const items = Array.isArray(response.items) ? response.items.filter(item => item && typeof item === 'object') : [];
+  return {
+    items,
+    page: Number.isFinite(Number(response.page)) ? Number(response.page) : 1,
+    pages: Number.isFinite(Number(response.pages)) ? Number(response.pages) : 1,
+    total: Number.isFinite(Number(response.total)) ? Number(response.total) : items.length
+  };
+}
+
+function normalizeCategoryList(payload) {
+  const categories = Array.isArray(payload) ? payload : payload?.items;
+  return Array.isArray(categories) ? categories.filter(category => category && typeof category === 'object') : [];
+}
+
+function normalizeFilterMetadata(payload) {
+  const response = payload && typeof payload === 'object' ? payload : {};
+  const price = response.price && typeof response.price === 'object' ? response.price : {};
+  return {
+    brands: Array.isArray(response.brands) ? response.brands.filter(brand => typeof brand === 'string') : [],
+    price: {
+      min: Number.isFinite(Number(price.min)) ? Number(price.min) : 0,
+      max: Number.isFinite(Number(price.max)) && Number(price.max) > 0 ? Number(price.max) : 5000000
+    }
+  };
+}
 
 function ProductCard({ product }) {
   const { add } = useCart();
+  const { favorites, toggle } = useFavorites();
+  const notify = useToast();
+  const safeProduct = product && typeof product === 'object' ? product : null;
+  const favoriteItems = Array.isArray(favorites) ? favorites : [];
+  const isFavorite = safeProduct ? favoriteItems.some(item => item?._id === safeProduct._id) : false;
+  async function addQuickly() {
+    if (!safeProduct) return;
+    try { await add(safeProduct); notify('Đã thêm sản phẩm vào giỏ hàng.'); }
+    catch (error) { notify(error.message || 'Không thể thêm sản phẩm vào giỏ.', 'error'); }
+  }
+  function favorite(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (safeProduct) notify(toggle(safeProduct) ? 'Đã thêm vào danh sách yêu thích.' : 'Đã xóa khỏi danh sách yêu thích.');
+  }
+  if (!safeProduct) return null;
   return <article className="product-card">
-    <Link to={`/product/${product.slug}`} className="product-image">
-      {product.images?.[0] ? <img src={product.images[0]} alt={product.name} /> : <div className="image-placeholder"><Package /></div>}
-      {product.compareAtPrice && <span className="badge">-{Math.round((1-product.price/product.compareAtPrice)*100)}%</span>}
-      <button className="wish" aria-label="Yêu thích" onClick={e => e.preventDefault()}><Heart /></button>
+    <Link to={`/product/${safeProduct.slug || ''}`} className="product-image">
+      {Array.isArray(safeProduct.images) && typeof safeProduct.images[0] === 'string' && safeProduct.images[0] ? <img src={safeProduct.images[0]} alt={safeProduct.name || 'Sản phẩm'} /> : <div className="image-placeholder"><Package /></div>}
+      {Number(safeProduct.compareAtPrice) > Number(safeProduct.price) && <span className="badge">-{Math.round((1-safeProduct.price/safeProduct.compareAtPrice)*100)}%</span>}
+      <button className={`wish ${isFavorite ? 'is-favorite' : ''}`} aria-label={isFavorite ? 'Bỏ yêu thích' : 'Thêm yêu thích'} aria-pressed={isFavorite} onClick={favorite}><Heart fill={isFavorite ? 'currentColor' : 'none'}/></button>
     </Link>
     <div className="product-info">
-      <small>{product.brand || product.category?.name || 'Nova'}</small>
-      <Link to={`/product/${product.slug}`}><h3>{product.name}</h3></Link>
-      <div className="rating"><Star fill="currentColor" /> {product.rating || 5} <span>({product.reviewCount || 0})</span></div>
-      <div className="price-row"><strong>{formatPrice(product.price)}</strong>{product.compareAtPrice && <del>{formatPrice(product.compareAtPrice)}</del>}</div>
-      <button className="add-button" onClick={() => add(product)}>Thêm vào giỏ</button>
+      <small>{safeProduct.brand || safeProduct.category?.name || 'Nova'}</small>
+      <Link to={`/product/${safeProduct.slug || ''}`}><h3>{safeProduct.name || 'Sản phẩm'}</h3></Link>
+      <div className="rating"><Star fill="currentColor" /> {Number(safeProduct.rating) || 5} <span>({Number(safeProduct.reviewCount) || 0})</span></div>
+      <div className="price-row"><strong>{formatPrice(safeProduct.price)}</strong>{Number(safeProduct.compareAtPrice) > Number(safeProduct.price) && <del>{formatPrice(safeProduct.compareAtPrice)}</del>}</div>
+      <button className="add-button" onClick={addQuickly}>Thêm vào giỏ</button>
     </div>
   </article>;
 }
 
 function Home() {
   const [products, setProducts] = useState([]);
-  useEffect(() => { api.get('/products?limit=8').then(r => setProducts(r.data.items)).catch(() => setProducts([])); }, []);
+  useEffect(() => { api.get('/products?limit=8').then(response => setProducts(normalizeProductResponse(response?.data).items)).catch(() => setProducts([])); }, []);
   return <Layout>
     <section className="hero">
       <div className="container hero-grid">
@@ -80,14 +131,74 @@ function Home() {
 }
 
 function Shop() {
-  const [data, setData] = useState({ items: [], pages: 1, total: 0 });
-  const [query, setQuery] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialSort = searchParams.get('sort');
+  const initialMode = searchParams.get('promo') === 'sale' ? 'sale' : ['newest', 'popular', 'price-asc', 'price-desc'].includes(initialSort) ? initialSort : '';
+  const [data, setData] = useState({ items: [], pages: 1, total: 0, page: 1 });
+  const [filters, setFilters] = useState({ search: '', category: '', brand: '', minPrice: '', maxPrice: '', mode: initialMode, page: 1 });
+  const [metadata, setMetadata] = useState({ categories: [], brands: [], price: { min: 0, max: 5000000 } });
   const [loading, setLoading] = useState(true);
-  useEffect(() => { setLoading(true); api.get('/products', { params: { search: query || undefined, limit: 12 } }).then(r => setData(r.data)).finally(() => setLoading(false)); }, [query]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled([api.get('/products/categories'), api.get('/products/filters')]).then(([categoriesResult, filtersResult]) => {
+      if (!active) return;
+      const categories = categoriesResult.status === 'fulfilled' ? normalizeCategoryList(categoriesResult.value?.data) : [];
+      const filtersData = filtersResult.status === 'fulfilled' ? normalizeFilterMetadata(filtersResult.value?.data) : normalizeFilterMetadata(null);
+      setMetadata({ categories, ...filtersData });
+      if (categoriesResult.status === 'rejected' || filtersResult.status === 'rejected') setError('Một số bộ lọc chưa tải được. Bạn vẫn có thể xem sản phẩm.');
+    });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    const sort = searchParams.get('sort');
+    const nextMode = searchParams.get('promo') === 'sale' ? 'sale' : ['newest', 'popular', 'price-asc', 'price-desc'].includes(sort) ? sort : '';
+    setFilters(current => current.mode === nextMode ? current : { ...current, mode: nextMode, page: 1 });
+  }, [searchParams]);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    const params = {
+      search: filters.search || undefined, category: filters.category || undefined, brand: filters.brand || undefined,
+      minPrice: filters.minPrice || undefined, maxPrice: filters.maxPrice || undefined, page: filters.page, limit: 12,
+      onSale: filters.mode === 'sale' ? 'true' : undefined,
+      newest: filters.mode === 'newest' ? 'true' : undefined,
+      sort: ['popular', 'price-asc', 'price-desc'].includes(filters.mode) ? filters.mode : undefined
+    };
+    api.get('/products', { params }).then(response => { if (active) setData(normalizeProductResponse(response?.data)); })
+      .catch(reason => { if (active) setError(reason.message || 'Không thể tải sản phẩm.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [filters]);
+  const change = (key, value) => {
+    setFilters(current => ({ ...current, [key]: value, page: 1 }));
+    if (key === 'mode') {
+      const next = new URLSearchParams(searchParams);
+      next.delete('sort');
+      next.delete('promo');
+      if (value === 'sale') next.set('promo', 'sale');
+      else if (value) next.set('sort', value);
+      setSearchParams(next, { replace: true });
+    }
+  };
+  const clearFilters = () => {
+    setFilters({ search: '', category: '', brand: '', minPrice: '', maxPrice: '', mode: '', page: 1 });
+    setSearchParams({}, { replace: true });
+  };
+  const priceMax = metadata.price?.max || 5000000;
   return <Layout><div className="container shop-page">
-    <aside className="filters"><h3>Bộ lọc</h3><label>Tìm kiếm<div className="search-box"><Search/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Tên sản phẩm"/></div></label></aside>
-    <section><div className="shop-heading"><div><span>Khám phá</span><h1>Tất cả sản phẩm</h1></div><small>{data.total} sản phẩm</small></div>
-      {loading ? <div className="empty-state">Đang tải...</div> : data.items.length ? <div className="product-grid">{data.items.map(p => <ProductCard key={p._id} product={p}/>)}</div> : <div className="empty-state">Không tìm thấy sản phẩm phù hợp.</div>}
+    <aside className="filters">
+      <div className="filter-title"><h3>Bộ lọc</h3><button onClick={clearFilters}>Xóa tất cả</button></div>
+      <label>Tìm kiếm<div className="search-box"><Search/><input value={filters.search} onChange={e => change('search', e.target.value)} placeholder="Tên sản phẩm"/></div></label>
+      <label>Danh mục<select value={filters.category} onChange={e => change('category', e.target.value)}><option value="">Tất cả danh mục</option>{metadata.categories.map(category => <option value={category._id} key={category._id}>{category.name || 'Danh mục'}</option>)}</select></label>
+      <label>Thương hiệu<select value={filters.brand} onChange={e => change('brand', e.target.value)}><option value="">Tất cả thương hiệu</option>{metadata.brands.map(brand => <option value={brand} key={brand}>{brand}</option>)}</select></label>
+      <div className="filter-group"><b>Khoảng giá</b><div className="price-inputs"><input aria-label="Giá thấp nhất" type="number" min="0" placeholder="Từ" value={filters.minPrice} onChange={e => change('minPrice', e.target.value)}/><input aria-label="Giá cao nhất" type="number" min="0" placeholder="Đến" value={filters.maxPrice} onChange={e => change('maxPrice', e.target.value)}/></div><input className="price-slider" aria-label="Giá tối đa" type="range" min={metadata.price?.min || 0} max={priceMax} step={Math.max(10000, Math.round(priceMax / 100))} value={filters.maxPrice || priceMax} onChange={e => change('maxPrice', e.target.value)}/></div>
+      <label>Khám phá<select value={filters.mode} onChange={e => change('mode', e.target.value)}><option value="">Tất cả sản phẩm</option><option value="sale">Đang giảm giá</option><option value="newest">Mới nhất (30 ngày)</option><option value="popular">Bán chạy</option><option value="price-asc">Giá thấp đến cao</option><option value="price-desc">Giá cao đến thấp</option></select></label>
+    </aside>
+    <section><div className="shop-heading"><div><span>KHÁM PHÁ NOVA</span><h1>Tất cả sản phẩm</h1></div><small>{data.total} sản phẩm</small></div>
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {loading ? <div className="product-grid">{Array.from({ length: 8 }, (_, index) => <div className="product-skeleton" key={index}><div/><span/><span/><i/></div>)}</div> : data.items.length ? <><div className="product-grid">{data.items.map((product, index) => <ProductCard key={product._id || `product-${index}`} product={product}/>)}</div>{data.pages > 1 && <div className="store-pagination"><button disabled={data.page <= 1} onClick={() => setFilters(current => ({ ...current, page: Math.max(1, current.page - 1) }))}>Trước</button><span>Trang {data.page} / {data.pages}</span><button disabled={data.page >= data.pages} onClick={() => setFilters(current => ({ ...current, page: current.page + 1 }))}>Tiếp</button></div></> : <div className="empty-state">Không tìm thấy sản phẩm phù hợp.</div>}
     </section>
   </div></Layout>;
 }
@@ -109,13 +220,19 @@ function ProductDetail() {
 }
 
 function AuthPage({ mode }) {
-  const { login, register } = useAuth();
+  const { login, register, user } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ name:'', email:'', password:'' });
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (user) navigate(user.role === 'admin' ? '/admin/dashboard' : '/', { replace: true });
+  }, [user, navigate]);
   async function submit(e) {
     e.preventDefault(); setError('');
-    try { await (mode === 'register' ? register(form.name,form.email,form.password) : login(form.email,form.password)); navigate('/account'); }
+    try {
+      const signedIn = await (mode === 'register' ? register(form.name,form.email,form.password) : login(form.email,form.password));
+      navigate(signedIn.role === 'admin' ? '/admin/dashboard' : '/', { replace: true });
+    }
     catch (err) { setError(err.message || 'Đăng nhập thất bại'); }
   }
   return <Layout><div className="auth-page"><form className="auth-card" onSubmit={submit}>
@@ -166,11 +283,33 @@ function CheckoutPage() {
 function AccountPage() {
   const { user, logout } = useAuth();
   const [orders,setOrders] = useState([]);
+  const notify = useToast();
   useEffect(()=>{ if(user) api.get('/orders').then(r=>setOrders(r.data)).catch(()=>setOrders([])); },[user]);
+  async function requestReturn(order, type) {
+    const reason = window.prompt(type === 'return' ? 'Vui lòng nhập lý do đổi/trả hàng (ít nhất 10 ký tự):' : 'Vui lòng nhập lý do yêu cầu hoàn tiền (ít nhất 10 ký tự):');
+    if (!reason) return;
+    try {
+      await api.post(`/orders/${order._id}/returns`, { type, reason });
+      notify(type === 'return' ? 'Đã gửi yêu cầu trả hàng.' : 'Đã gửi yêu cầu hoàn tiền.');
+      const response = await api.get('/orders');
+      setOrders(response.data);
+    } catch (error) { notify(error.message || 'Không thể gửi yêu cầu.', 'error'); }
+  }
   if (!user) return <Navigate to="/login"/>;
   return <Layout><div className="container account-page"><aside><h2>{user.name}</h2><p>{user.email}</p><button className="secondary-button" onClick={logout}>Đăng xuất</button></aside><section><h1>Đơn hàng của tôi</h1>
-    {orders.length ? orders.map(o=><div className="order-card" key={o._id}><div><b>{o.orderNumber}</b><small>{new Date(o.createdAt).toLocaleDateString('vi-VN')}</small></div><span className={`status ${o.status}`}>{o.status}</span><strong>{formatPrice(o.total)}</strong></div>) : <div className="empty-state">Bạn chưa có đơn hàng nào.</div>}
+    {orders.length ? orders.map(o=><div className="account-order" key={o._id}><div className="account-order-head"><div><b>{o.orderNumber}</b><small>{new Date(o.createdAt).toLocaleDateString('vi-VN')}</small></div><span className={`status ${o.status}`}>{o.status}</span><strong>{formatPrice(o.total)}</strong></div>
+      <div className="account-order-items">{o.items.map((item,index)=><span key={`${o._id}-${index}`}>{item.name} × {item.quantity}</span>)}</div>
+      {o.returnRequest ? <small className="return-state">Yêu cầu {o.returnRequest.type === 'return' ? 'trả hàng' : 'hoàn tiền'}: {({requested:'đang chờ xử lý',approved:'đã duyệt',rejected:'bị từ chối',refunded:'đã hoàn tiền'})[o.returnRequest.status]}</small> : <div className="account-order-actions">{o.status === 'delivered' && <button className="secondary-button" onClick={()=>requestReturn(o,'return')}>Yêu cầu đổi/trả</button>}{o.status === 'returned' && o.paymentStatus === 'paid' && <button className="secondary-button" onClick={()=>requestReturn(o,'refund')}>Yêu cầu hoàn tiền</button>}</div>}
+    </div>) : <div className="empty-state">Bạn chưa có đơn hàng nào.</div>}
   </section></div></Layout>;
+}
+
+function WishlistPage() {
+  const { favorites } = useFavorites();
+  return <Layout><section className="container section wishlist-page">
+    <div className="section-heading"><div><span>DANH SÁCH CỦA BẠN</span><h2>Sản phẩm yêu thích</h2></div><span>{favorites.length} sản phẩm</span></div>
+    {favorites.length ? <div className="product-grid">{favorites.map(product => <ProductCard key={product._id} product={product}/>)}</div> : <div className="empty-state">Danh sách yêu thích chưa có sản phẩm. <Link to="/shop">Khám phá sản phẩm</Link></div>}
+  </section></Layout>;
 }
 
 function AdminGuard({ children }) {
@@ -216,8 +355,9 @@ export default function App() {
     <Route path="/cart" element={<CartPage/>}/>
     <Route path="/checkout" element={<CheckoutPage/>}/>
     <Route path="/account" element={<AccountPage/>}/>
+    <Route path="/wishlist" element={<WishlistPage/>}/>
     <Route path="/feedback" element={<FeedbackPage/>}/>
-    <Route path="/admin/*" element={<AdminGuard><AdminApp/></AdminGuard>}/>
+    <Route path="/admin/*" element={<AdminGuard><Suspense fallback={<div className="admin-loading">Đang tải trang quản trị…</div>}><AdminApp/></Suspense></AdminGuard>}/>
     <Route path="*" element={<Navigate to="/"/>}/>
   </Routes>;
 }

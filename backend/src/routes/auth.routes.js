@@ -15,7 +15,7 @@ router.post('/register', async (req, res) => {
   const data = registerSchema.parse(req.body);
   const exists = await User.findOne({ email: data.email });
   if (exists) return res.status(409).json({ message: 'Email already registered' });
-  const user = await User.create(data);
+  const user = await User.create({ ...data, role: 'user' });
   const accessToken = signAccess(user);
   const refreshToken = signRefresh(user);
   res.status(201).json({ user: { id: user._id, name: user.name, email: user.email, role: user.role }, accessToken, refreshToken });

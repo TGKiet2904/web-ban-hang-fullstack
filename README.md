@@ -5,11 +5,14 @@ Production-oriented MERN e-commerce application with a React storefront and Expr
 ## Features
 
 - User registration and login with JWT access/refresh tokens
-- Product catalog, search, categories, and detail pages
+- Product catalog with search, category/brand/price/sale/newness/popularity filters, pagination, favorites, and detail pages
 - Persistent MongoDB cart and server-side checkout
 - COD checkout, coupon validation, stock deduction, and cancellation inventory restoration
 - Order history and account pages
 - Dedicated `/admin` dashboard with date-filtered revenue/order charts, top products, and CSV export
+- Admin inventory adjustments with auditable stock movement records
+- Return/refund requests with admin approval and stock restoration on approved returns
+- Admin reports grouped by day, ISO week, or month with inventory and cost-snapshot profit metrics
 - Admin order search, status filtering, server pagination, order details, and validated status transitions
 - Admin user search, role/status filters, spending totals, and account lock controls
 - Customer feedback/contact intake and admin response tracking
@@ -56,7 +59,7 @@ Seed creates:
 
 | Method | Endpoint | Access |
 |---|---|---|
-| POST | `/api/auth/register` | Public |
+| POST | `/api/auth/register` | Public (`user` role assigned by server) |
 | POST | `/api/auth/login` | Public |
 | POST | `/api/auth/refresh` | Public |
 | GET/PATCH | `/api/auth/me` | Authenticated |
@@ -80,6 +83,14 @@ Seed creates:
 | PATCH | `/api/admin/feedback/:id` | Admin |
 | GET/POST | `/api/admin/products` | Admin |
 | PATCH/DELETE | `/api/admin/products/:id` | Admin |
+| GET | `/api/admin/inventory?low=true&threshold=5` | Admin |
+| POST | `/api/admin/products/:id/inventory` | Admin |
+| GET | `/api/admin/inventory/logs` | Admin |
+| GET | `/api/admin/returns?status=requested` | Admin |
+| PATCH | `/api/admin/returns/:id` | Admin |
+| GET | `/api/admin/reports?period=daily&range=30d` | Admin |
+| GET | `/api/admin/reports/export.csv?period=monthly&range=all` | Admin |
+| GET | `/api/admin/users/:id/orders` | Admin |
 | GET/POST | `/api/admin/categories` | Admin |
 | GET/POST | `/api/admin/coupons` | Admin |
 
@@ -92,6 +103,10 @@ Order state transitions are enforced by the API: pending → confirmed → proce
 3. Use the sidebar to manage products, orders, users, and customer feedback.
 4. On the dashboard choose 7 days, 30 days, or all-time; the CSV button downloads orders in the selected period.
 5. Submit customer messages from `/feedback`; admins can assign a status and save an internal response note.
+
+Admins authenticate to `/admin/dashboard`; successful admin login redirects there. Storefront registrations are always assigned the `user` role. Legacy `customer` accounts remain valid as storefront accounts. Return requests may be filed after delivery; approved returns restore stock and are recorded in inventory history. Refund status is administrative bookkeeping only: no payment provider is configured, so actual money transfers must be completed and verified separately before an admin marks the refund as done. Profit reporting is only calculated for order items with a stored cost-price snapshot; older orders may not have cost data.
+
+The seed script resets development collections. Run it only against a disposable local database.
 
 ## External payments
 
