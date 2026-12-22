@@ -1,10 +1,7 @@
-@"
 node_modules/
 .env
 backend/.env
 frontend/.env
 dist/
 build/
-.DS_Store
 .github/modernize/
-"@ | Set-Content -Path .gitignore -Encoding UTF8
